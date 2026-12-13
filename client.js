@@ -1393,20 +1393,21 @@ a.mcp-btn{text-decoration:none}
               },
               expanded ? t('action.collapse') : t('action.details'),
             ),
-            server.origin === 'external'
-              ? null
-              : h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: `mcp-btn is-icon is-sm is-ghost is-danger${armRemove ? ' is-armed' : ''}`,
-                    disabled: busy === `remove-${server.id}`,
-                    onClick: remove,
-                    title: armRemove ? t('confirm.remove') : t('action.remove'),
-                    'aria-label': armRemove ? t('action.confirmRemove') : t('action.remove'),
-                  },
-                  armRemove ? h('span', { className: 'mcp-mono' }, '!') : h(IconTrash),
-                ),
+            // Offered for external rows too: the Host removes a profile-patch row
+            // itself and refuses one owned by another layer with a message that
+            // says where to remove it, which beats a button that is simply absent.
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `mcp-btn is-icon is-sm is-ghost is-danger${armRemove ? ' is-armed' : ''}`,
+                disabled: busy === `remove-${server.id}`,
+                onClick: remove,
+                title: armRemove ? t('confirm.remove') : t('action.remove'),
+                'aria-label': armRemove ? t('action.confirmRemove') : t('action.remove'),
+              },
+              armRemove ? h('span', { className: 'mcp-mono' }, '!') : h(IconTrash),
+            ),
           ),
         ),
         expanded || scopeOpen

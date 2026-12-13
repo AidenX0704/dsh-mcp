@@ -24,6 +24,7 @@ Symptom first, cause second, fix third. Most entries end with "reload the page" 
 | No `MCP` entry in the sidebar | page not reloaded after install; bundle disabled; Client half failed to load | [reload (F5), check the Plugins page](#sidebar-entry-is-missing) |
 | Entry present, body says "Could not load" | Host route not registered, or `/state` returned `403`/`500` | [check `/health`](#panel-is-empty-after-enabling) |
 | Card dot stays amber (`no tools`) | command not found, missing credential, package download failed | [read the status message, test the command in a shell](#server-stays-red-or-grey) |
+| Every card says `0 tools` and **Test** fails, even for a server that works | the Host half cannot enumerate tools — on DSH 0.2.3+ it must read `ctx.tools.getAll()`; an older copy of this plugin called the removed `ctx.tools.schemas()` | install the current plugin version and reload; the Host log shows `[dsh-mcp-center] tool scan failed` for the old one |
 | Card shows `error` | bundle install or activation failed | [read `status.message`, then `list_bundles`](#server-stays-red-or-grey) |
 | `stdio` server exits immediately | `npx`/`uvx`/`docker` missing, no network, wrong path | [verify the command outside DSH](#a-stdio-server-will-not-start) |
 | HTTP server returns `401` | OAuth-only endpoint, or wrong header name/scheme | [use a key-based alternative or fix the header](#http-server-answers-401-or-403) |
@@ -79,6 +80,13 @@ The card's status is computed from discovered tools, not from a stored flag, so 
 | `external`, `no tools` | the row was configured outside MCP Center and is not connecting | that row's own config is at fault; MCP Center cannot edit its connection, only its mode/scope |
 
 If a server was working and stopped: check whether the process died (`stdio` servers exit when their command fails), whether an edit changed the command, and whether the row got disabled by something else in the profile.
+
+A card marked `external` is a row another layer configured (the profile patch, the home patch,
+or the shipped Connectors page). MCP Center owns its mode, scope and switch, and the switch
+drives that row through the Plugin Manager, so turning it off stops the MCP client too.
+Deleting one is possible only when the Config Editor can remove the row — rows the profile
+patch inserted, such as `mcp-server-<name>` from the Connectors page. A row from the home
+patch or from a bundle must be removed there.
 
 ## A stdio server will not start
 

@@ -450,6 +450,8 @@ export function apply(ctx, config = {}) {
   let marketplaceCache = null
   let writeChain = Promise.resolve()
   let disposed = false
+  /** Last "tool scan failed" message, so the 4 s poller warns once per cause. */
+  let lastScanWarning = ''
 
   /** Serialize state mutations. @param {() => Promise<any>} task - work to run. @returns {Promise<any>} result. */
   function withLock(task) {
@@ -652,21 +654,41 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  /**
+   * Enumerate the tool entries the Host currently offers at this scope.
+   *
+   * DSH 0.2.3 became tool-registry-based: `ctx.tools.schemas()` was removed and
+   * `ctx.tools.getAll()` lists the entries the selected root offers. Keep both
+   * paths so the plugin keeps working on either engine.
+   * @returns {Array<{name: string, description?: string, parameters?: unknown}>} entries.
+   */
+  function toolEntries() {
+    if (typeof ctx.tools.getAll === 'function') return [...(ctx.tools.getAll() ?? [])]
+    if (typeof ctx.tools.schemas === 'function') return [...(ctx.tools.schemas() ?? [])]
+    throw new Error('this DSH build exposes neither ctx.tools.getAll() nor ctx.tools.schemas()')
+  }
+
   /** @returns {Map<string, Array<{name: string, description: string, parameters: unknown}>>} live MCP tools by server. */
   function scanTools() {
     const map = new Map()
-    let schemas = []
+    let entries = []
     try {
-      schemas = ctx.tools.schemas()
+      entries = toolEntries()
     } catch (error) {
-      logger.warn?.(`[${PACKAGE_NAME}] tool scan failed: ${error.message}`)
+      const message = String(error?.message ?? error)
+      if (message !== lastScanWarning) {
+        lastScanWarning = message
+        logger.warn?.(`[${PACKAGE_NAME}] tool scan failed: ${message}`)
+      }
       return map
     }
-    for (const schema of schemas) {
-      const match = /^mcp__([A-Za-z0-9_-]+)__/.exec(schema.name)
+    lastScanWarning = ''
+    for (const entry of entries) {
+      const name = typeof entry?.name === 'string' ? entry.name : ''
+      const match = /^mcp__([A-Za-z0-9_-]+)__/.exec(name)
       if (!match) continue
       const list = map.get(match[1]) ?? []
-      list.push({ name: schema.name, description: schema.description, parameters: schema.parameters })
+      list.push({ name, description: entry.description, parameters: entry.parameters })
       map.set(match[1], list)
     }
     return map
@@ -971,6 +993,26 @@ export function apply(ctx, config = {}) {
   }
 
   /**
+   * Find the Loader row a server configured outside MCP Center came from.
+   * @param {string} id - server id.
+   * @returns {Promise<any | undefined>} plugin info.
+   */
+  async function findExternalRow(id) {
+    try {
+      const manager = await pluginManager()
+      const plugins = await manager.listPlugins()
+      return plugins.find(
+        (plugin) =>
+          plugin.moduleName === MCP_CLIENT_PACKAGE &&
+          !String(plugin.patchId ?? '').startsWith(ROW_PREFIX) &&
+          String(plugin.patchId ?? '').includes(id),
+      )
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
    * Ensure the generated bundle is installed and selected.
    * @param {any} server - server record.
    * @param {{ reinstall?: boolean }} [options] - force a remove/reinstall cycle.
@@ -1248,6 +1290,29 @@ export function apply(ctx, config = {}) {
   }
 
   /**
+   * Remove the profile-patch row of a server configured outside MCP Center.
+   *
+   * The Config Editor owns row removal: it accepts the rows the profile patch
+   * inserted and refuses every other layer, so a home-patch or bundle row keeps
+   * reporting its own origin to the caller.
+   * @param {string} id - server id.
+   * @returns {Promise<boolean>} whether the row is gone.
+   */
+  async function removeExternalRow(id) {
+    try {
+      const configEditor = ctx.get('configEditor', false)
+      if (!configEditor?.remove) return false
+      const row = await findExternalRow(id)
+      if (!row?.entryId) return false
+      await configEditor.remove(row.entryId)
+      return true
+    } catch (error) {
+      logger.warn?.(`[${PACKAGE_NAME}] cannot remove the row of ${id}: ${error.message}`)
+      return false
+    }
+  }
+
+  /**
    * Remove one server and its generated bundle.
    * @param {string} id - server id.
    * @returns {Promise<{ id: string, removed: boolean }>} outcome.
@@ -1255,8 +1320,10 @@ export function apply(ctx, config = {}) {
   async function removeServer(id) {
     const server = state.servers[id]
     if (!server) throw new Error(`Unknown server "${id}"`)
-    if (server.origin === 'external') {
-      throw new Error('This server is configured outside MCP Center; remove its row from the profile patch instead')
+    if (server.origin === 'external' && !(await removeExternalRow(id))) {
+      throw new Error(
+        'This server is configured outside MCP Center; remove its row from the profile or home patch instead',
+      )
     }
     try {
       const manager = await pluginManager()
@@ -1286,10 +1353,13 @@ export function apply(ctx, config = {}) {
     if (!server) throw new Error(`Unknown server "${id}"`)
     server.enabled = next !== false
     server.updatedAt = now()
-    if (server.origin !== 'external') {
-      const manager = await pluginManager()
-      const row = await findRow(id)
-      if (row?.entryId) {
+    {
+      const manager = await pluginManager().catch(() => null)
+      // An external server's row belongs to another layer, but its switch is
+      // still a row switch: turning the row off is what actually stops the
+      // connection, so both kinds go through the Plugin Manager.
+      const row = server.origin === 'external' ? await findExternalRow(id) : await findRow(id)
+      if (manager && row?.entryId) {
         try {
           const change = await manager.setPluginEnabled(row.entryId, server.enabled)
           if (change?.application === 'failed') {
@@ -1303,7 +1373,7 @@ export function apply(ctx, config = {}) {
           logger.warn?.(`[${PACKAGE_NAME}] cannot toggle ${id}: ${error.message}`)
         }
       }
-      if (server.enabled) {
+      if (server.origin !== 'external' && server.enabled) {
         const bundles = await manager.listBundles().catch(() => [])
         const existing = bundles.find((bundle) => bundle.name === bundleName(id))
         if (!existing?.installed) {
@@ -1389,7 +1459,7 @@ export function apply(ctx, config = {}) {
     syncTools()
     const tools = toolsByServer.get(id) ?? []
     if (!tool) {
-      const row = await findRow(id)
+      const row = server.origin === 'external' ? await findExternalRow(id) : await findRow(id)
       return {
         ok: tools.length > 0,
         tools: tools.map((entry) => ({

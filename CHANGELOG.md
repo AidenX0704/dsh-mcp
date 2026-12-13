@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Tool discovery died on DeepSeek Harness 0.2.3 and later.** DSH became
+  tool-registry based and removed `ctx.tools.schemas()`; the Host half still called it,
+  swallowed the resulting `TypeError` and reported an empty tool map. Every card showed
+  `0 tools`, **Test** always failed, `manual` mode and scope stopped hiding anything, and
+  servers configured outside MCP Center were never discovered, so a profile or home-patch
+  MCP row (for example `rea`) never appeared in the panel. The scan now reads
+  `ctx.tools.getAll()` — the registry listing the running engine offers — and still falls
+  back to `schemas()` on older engines; a repeated failure warns once instead of every poll.
+  Verified live against DSH 0.3.0-rc.1: an external row is adopted with its 285 tools.
+- **A server configured outside MCP Center could not be switched off.** Toggling such a
+  server only wrote a local flag, so the MCP client row kept running and its tools stayed
+  registered. The switch now drives the row through the Plugin Manager for both kinds of
+  server, which is what actually stops the connection.
+- **`remove` refused every server it did not create.** Rows that the profile patch inserts
+  (what the shipped Connectors page writes, `mcp-server-<name>`) can now be removed through
+  the Config Editor, so deleting them in MCP Center works; rows owned by another layer keep
+  the explanatory error, which now names the home patch too.
+
 ## [0.2.1] - 2026-11-05
 
 ### Changed

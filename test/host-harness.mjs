@@ -122,7 +122,8 @@ const sessions = new Map()
 const workspaces = []
 
 const toolsService = {
-  schemas: () => toolSchemas.map((schema) => ({ ...schema })),
+  // DSH 0.2.3 removed `schemas()`; the registry lists entries through `getAll()`.
+  getAll: () => toolSchemas.map((schema) => ({ ...schema })),
   get: (name) => toolSchemas.find((schema) => schema.name === name),
   register: () => () => {},
   restrict: () => () => {},
